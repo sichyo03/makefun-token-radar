@@ -206,7 +206,7 @@
           el('span', { class: 'rank', text: '#' + r.rank + ' · ' + r.verdict + ' ' + fmtEvH(r.ev_per_hour_usd) + ' net' }),
           el('b', { text: r.name }),
           el('span', { class: 'num', text: fmtUsd(r.implied_value_usd) + ' implied · ' + fmtOdds(r.odds_12m) + ' odds · ' + fmtClock(r.clock_months) }),
-          el('span', { class: 'plan', text: 'Farm on ' + r.farm_chain + ' · minimum capital ' + fmtCapital(r.min_capital_usd) }),
+          el('span', { class: 'plan', text: (r.farm_steps ? r.farm_steps.length : 0) + '-step plan · farm on ' + r.farm_chain + ' · minimum capital ' + fmtCapital(r.min_capital_usd) }),
           el('span', { class: 'why', text: whyLine(r) })
         );
       })
@@ -426,6 +426,15 @@
       el('p', { class: 'sub', text: 'Model ' + DATA.model_version + ': the page recomputes this row as ' + fmtUsd(recomputed) + (recomputed === row.implied_value_usd ? ', the same number board.json carries.' : ', which differs from the board: the data would be stale.') + ' Odds come from the peers’ record at this age and category.' })
     ));
     dialog.appendChild(el('section', { class: 'detail-section' },
+      el('h3', { text: 'Farm plan' }),
+      el('ol', { class: 'steps' }, (row.farm_steps || []).map(function (s) {
+        var at = s.indexOf(' Cost: ');
+        var action = at >= 0 ? s.slice(0, at) : s;
+        var tail = at >= 0 ? s.slice(at + 1) : '';
+        return el('li', null, el('b', { text: action }), el('span', { class: 'cost', text: tail }));
+      }))
+    ));
+    dialog.appendChild(el('section', { class: 'detail-section' },
       el('h3', { text: 'What the farm costs, and the smallest deposit that pays' }),
       el('div', { class: 'kv' },
         el('div', null, el('span', { text: 'Farm chain (cheapest supported)' }), el('b', { class: 'num', text: row.farm_chain })),
@@ -443,15 +452,6 @@
     dialog.appendChild(el('section', { class: 'detail-section' },
       el('h3', { text: 'Why it ranks here' }),
       el('ul', { class: 'why' }, el('li', { text: whyLine(row) }))
-    ));
-    dialog.appendChild(el('section', { class: 'detail-section' },
-      el('h3', { text: 'Farm plan' }),
-      el('ol', { class: 'steps' }, (row.farm_steps || []).map(function (s) {
-        var at = s.indexOf(' Cost: ');
-        var action = at >= 0 ? s.slice(0, at) : s;
-        var tail = at >= 0 ? s.slice(at + 1) : '';
-        return el('li', null, el('b', { text: action }), el('span', { class: 'cost', text: tail }));
-      }))
     ));
     dialog.appendChild(el('section', { class: 'detail-section' },
       el('h3', { text: 'What could change this' }),
