@@ -193,6 +193,16 @@ export const VALIDATION = {
   walk_forward_ape_global: 0.882,
   loo_ape_category: 0.885,
   loo_ape_global: 0.856,
+  shipped_split_half_ape: 0.859,
+  shipped_split_half_fold: 3.74,
+  flat_split_half_fold: 5.4,
+  shipped_walk_forward_ape: 0.888,
+  shipped_walk_forward_fold: 3.03,
+  flat_walk_forward_fold: 5.29,
+  shipped_loo_ape: 0.866,
+  shipped_loo_fold: 3.46,
+  flat_loo_ape: 0.874,
+  flat_loo_fold: 4.86,
   forward_growth_spearman: 0.353,
   forward_matched_n: 294,
   forward_launched: ['doppler-finance', 'infinifi'],
@@ -294,6 +304,8 @@ export interface LiveRow {
   tvl_usd: number;
   mcap_usd: number | null;
   change_7d: number | null;
+  /** Actual cap over the shipped formula's prediction from a curve refit without this protocol. */
+  refit_ratio: number | null;
 }
 
 /** Everything the dashboard renders, derived from the snapshot. */
@@ -585,7 +597,7 @@ export function buildBoard(snapshot: Snapshot, model: ModelConstants = MODEL): B
       min_capital_usd: s.minCap,
       verdict: verdictFor(s.net, s.minCap, model),
     },
-    farm_steps: farmSteps(s.p, s.age, s.chain, s.gasPerTx, s.refCap, s.minCap).map(stepText),
+    farm_steps: farmSteps(s.p, s.age, s.chain, s.gasPerTx, s.refCap, s.minCap, s.clock).map(stepText),
   }));
 }
 
@@ -662,10 +674,11 @@ function fmtStepUsd(n: number): string {
 }
 
 /**
- * One protocol's farm plan: seven steps, each an action with a cost and a
- * time. radar-4 prices the plan on its farm chain — the cheapest chain the
- * protocol supports — and sizes the deposit from the minimum viable capital
- * when the plan can pay at all.
+ * One protocol's farm plan: ten steps, each an action with a cost and a
+ * time, marked by day (Day 1 setup, Day 2 check, weekly actions, hold,
+ * unwind). radar-4 prices the plan on its farm chain — the cheapest chain
+ * the protocol supports — and sizes the deposit from the minimum viable
+ * capital when the plan can pay at all.
  */
 export function farmSteps(
   p: SnapshotProtocol,
@@ -674,34 +687,46 @@ export function farmSteps(
   gasPerTx: number,
   refCapital: number,
   minCapital: number | null,
+  clockMonths: number,
 ): FarmStep[] {
   const hold = holdDaysFor(age);
   const deposit = minCapital !== null ? Math.max(refCapital, minCapital) : refCapital;
   const multiChain = p.chains.length > 1;
+  const totalTxs = SETUP_TXS + Math.ceil(farmWeeks(clockMonths));
   const sizing =
     minCapital !== null
       ? `Deposit at least $${minCapital}: below that, the expected reward does not cover this plan's gas and a 5% yearly cost on the capital.`
       : `No deposit size makes this plan's expected reward cover its costs at a 5% yearly capital cost — size it as a watch, not a farm.`;
   return [
     {
-      text: `Use a fresh wallet that holds only the funds you plan to farm, and keep its seed phrase offline.`,
+      text: `Day 1: use a fresh wallet that holds only the funds you plan to farm, and keep its seed phrase offline.`,
       cost: `about ${fmtStepUsd(gasPerTx)} of gas for the first transaction on ${chain}`,
       time: '5 minutes',
     },
     {
-      text: `${actionFor(p, deposit, chain)}${multiChain ? ` ${chain} is the cheapest of its ${p.chains.length} chains at about ${fmtStepUsd(gasPerTx)} a transaction; keep one chain per wallet.` : ''}`,
-      cost: `$${deposit} of capital and about ${fmtStepUsd(SETUP_TXS * gasPerTx)} of gas for the setup transactions`,
+      text: `Day 1: ${actionFor(p, deposit, chain)}${multiChain ? ` ${chain} is the cheapest of its ${p.chains.length} chains at about ${fmtStepUsd(gasPerTx)} a transaction; keep one chain per wallet.` : ''}`,
+      cost: `$${deposit} of capital and about ${fmtStepUsd(SETUP_TXS * gasPerTx)} of gas for the ${SETUP_TXS} setup transactions`,
       time: '15 minutes to set up',
     },
     {
-      text: `${sizing} The plan's reference deposit is $${refCapital}; the verdicts assume the reward share scales with the capital deployed.`,
+      text: `Day 1: ${sizing} The plan's reference deposit is $${refCapital}; the verdicts assume the reward share scales with the capital deployed.`,
       cost: 'nothing but the sizing check',
       time: '5 minutes',
     },
     {
-      text: weeklyFor(p),
+      text: `Day 2: open ${p.name}'s app and confirm the position and your wallet address show correctly, so a wrong address is caught before the hold starts.`,
+      cost: 'no fee to check',
+      time: '5 minutes',
+    },
+    {
+      text: `Each week: ${weeklyFor(p)} One transaction a week keeps the position counted; the plan runs about ${totalTxs} transactions in all.`,
       cost: `about ${fmtStepUsd(gasPerTx)} of gas a week on ${chain}`,
       time: '10 minutes a week',
+    },
+    {
+      text: `Each week: add the date and the transaction hash to your farm log right after the weekly action, while the record is fresh.`,
+      cost: 'nothing but the log',
+      time: '2 minutes a week',
     },
     {
       text: `Hold the position for at least ${hold} days so the activity is counted in more than one snapshot.`,
@@ -714,7 +739,12 @@ export function farmSteps(
       time: '15 minutes',
     },
     {
-      text: `Write the wallet, the dates and every transaction in a farm log so you can repeat the position or unwind it.`,
+      text: `Unwind: withdraw the position and move the funds back to your main wallet once the hold and the claim check are done.`,
+      cost: `about ${fmtStepUsd(gasPerTx)} of gas on ${chain}`,
+      time: '10 minutes',
+    },
+    {
+      text: `Close the farm log with the wallet, the dates, every transaction and any points balance, so you can repeat the position or unwind it next season.`,
       cost: 'nothing but the log',
       time: '5 minutes',
     },
@@ -725,21 +755,47 @@ export function farmSteps(
 // Live set, accounting, radar assembly
 // ---------------------------------------------------------------------------
 
+/** OLS of log(mcap) on log(TVL) — the shipped curve's fitting procedure, for peer refits. */
+function fitLogLog(train: SnapshotProtocol[]): { intercept: number; exponent: number } {
+  const xs = train.map((p) => Math.log(p.tvl_usd));
+  const ys = train.map((p) => Math.log(p.mcap_usd ?? 1));
+  const mx = xs.reduce((a, b) => a + b, 0) / xs.length;
+  const my = ys.reduce((a, b) => a + b, 0) / ys.length;
+  let num = 0;
+  let den = 0;
+  for (let i = 0; i < xs.length; i++) {
+    num += (xs[i] - mx) * (ys[i] - my);
+    den += (xs[i] - mx) ** 2;
+  }
+  const exponent = num / den;
+  return { intercept: my - exponent * mx, exponent };
+}
+
 /** Live-token protocols by market cap, for the dashboard's Live token view. */
 export function liveRows(snapshot: Snapshot): LiveRow[] {
+  const priced = snapshot.protocols.filter((p) => p.mcap_usd !== null && p.mcap_usd > 0 && p.tvl_usd > 0);
   return snapshot.protocols
     .filter((p) => !isPreToken(p) && p.category !== 'CEX')
     .sort((a, b) => (b.mcap_usd ?? 0) - (a.mcap_usd ?? 0) || b.tvl_usd - a.tvl_usd)
     .slice(0, LIVE_ROWS)
-    .map((p) => ({
-      slug: p.slug,
-      name: p.name,
-      category: p.category,
-      chains: p.chains,
-      tvl_usd: p.tvl_usd,
-      mcap_usd: p.mcap_usd,
-      change_7d: p.change_7d,
-    }));
+    .map((p) => {
+      // Refit the curve on every priced protocol except this one, then run
+      // the shipped formula (curve x growth x window) for this protocol:
+      // the ratio of its actual cap to that prediction is a held-out check
+      // the peer never took part in fitting.
+      const refit = fitLogLog(priced.filter((q) => q.slug !== p.slug));
+      const pred = impliedValue(p, snapshot.as_of, { ...MODEL, fit_intercept: refit.intercept, fit_exponent: refit.exponent }).implied;
+      return {
+        slug: p.slug,
+        name: p.name,
+        category: p.category,
+        chains: p.chains,
+        tvl_usd: p.tvl_usd,
+        mcap_usd: p.mcap_usd,
+        change_7d: p.change_7d,
+        refit_ratio: p.mcap_usd !== null && pred > 0 ? Math.round((p.mcap_usd / pred) * 100) / 100 : null,
+      };
+    });
 }
 
 /** Every snapshot protocol counted exactly once, for the accounting strip. */

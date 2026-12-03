@@ -20,7 +20,17 @@
   "conformal_range_wide": [
    0.048,
    8.946
-  ]
+  ],
+  "shipped_split_half_median_ape": 0.859,
+  "shipped_split_half_median_fold": 3.74,
+  "flat_split_half_median_fold": 5.4,
+  "shipped_walk_forward_median_ape": 0.888,
+  "shipped_walk_forward_median_fold": 3.03,
+  "flat_walk_forward_median_fold": 5.29,
+  "shipped_loo_median_ape": 0.866,
+  "shipped_loo_median_fold": 3.46,
+  "flat_loo_median_ape": 0.874,
+  "flat_loo_median_fold": 4.86
  },
  "odds_global_smoothed": {
   "90": 0.126,
@@ -106,13 +116,5 @@
    "730": 0.528
   }
  },
- "fresh_walk_forward": {
-  "matched": 294,
-  "launched": [
-   "doppler-finance",
-   "infinifi"
-  ],
-  "median_tvl_change": -0.08317092781758134,
-  "forward_growth_spearman": 0.353
- }
+ "fresh_walk_forward": null
 }

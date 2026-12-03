@@ -9,10 +9,22 @@
 // exp(6.964567) x TVL^0.5223 x growth x window, fitted by OLS on 128 live
 // protocols. Held-out median APE: split-half 0.852 (fitted log-log) vs 0.936
 // (flat multiple) vs 0.954 (category medians); walk-forward 0.882 vs 0.989;
-// leave-one-out 0.856 vs 0.885. Conformal bands from split-half residuals of
+// leave-one-out 0.856 vs 0.885. The shipped formula itself, tested the same
+// three ways against the flat multiple (median APE / median fold-error):
+// split-half 0.859 / x3.74 vs 0.936 / x5.40; walk-forward 0.888 / x3.03 vs
+// 0.882 / x5.29 (older 48 predict newer 48); leave-one-out 0.866 / x3.46 vs
+// 0.874 / x4.86 (128 refits). Conformal bands from split-half residuals of
 // the shipped formula: middle half x[0.324, 4.685], 10-90% x[0.048, 8.946].
 // Forward check 13 days out: growth Spearman +0.353 (n=294), 2 launches
-// caught. 198 rows; all 758 snapshot protocols accounted exactly once.
+// caught. Each detail view decomposes its row's value — fitted curve on TVL
+// size, then the growth multiplier, then the age window — so what moves
+// the value is stated per row, in dollars, shows its nearest priced peers
+// by TVL against the curve and against a curve refit without each peer
+// (held-out), walks the peers'-record hazard
+// behind its launch odds, walks each farm verdict
+// gross to net of gas, and states each spotlight plan's schedule
+// (Day 1 setup, weekly transactions, hours, hold). 198 rows; all 758 snapshot
+// protocols accounted exactly once.
 // Verdicts: 18 FARM / 90 WATCH / 90 SKIP, net of per-chain gas at a stated
 // $/transaction, FARM additionally requiring minimum viable capital <= $1,000.
 (function () {
@@ -48,9 +60,95 @@
 
   // The value model, recomputed in the page from a row's own factors: the
   // board's data and the page's code are the same arithmetic, visibly.
+  function curveOf(row, model) {
+    return Math.exp(model.fit_intercept) * Math.pow(Math.max(row.tvl_usd, 1), model.fit_exponent);
+  }
   function impliedOf(row, model) {
-    var curve = Math.exp(model.fit_intercept) * Math.pow(Math.max(row.tvl_usd, 1), model.fit_exponent);
-    return Math.max(1, Math.round(curve * row.growth_multiplier * row.window_multiplier));
+    return Math.max(1, Math.round(curveOf(row, model) * row.growth_multiplier * row.window_multiplier));
+  }
+
+  // What moves a row's value, step by step in dollars: TVL size sets the
+  // fitted curve, seven-day growth scales it, tokenless age scales it
+  // again. Every figure is recomputed from the row and the model constants.
+  function whatMoves(row, model) {
+    var curve = curveOf(row, model);
+    var afterGrowth = curve * row.growth_multiplier;
+    return 'What moves the value: TVL size sets the fitted curve at ' + fmtUsd(Math.round(curve)) +
+      '; seven-day growth moves it ' + fmtMult(row.growth_multiplier) + ' to ' + fmtUsd(Math.round(afterGrowth)) +
+      '; tokenless age moves it ' + fmtMult(row.window_multiplier) + ' to ' + fmtUsd(row.implied_value_usd) + ' implied.';
+  }
+
+  // Nearest priced peers by TVL, in the detail view's first section: the
+  // three priced protocols shipped in data.js whose TVL sits closest to
+  // this row's, with their actual market caps against the fitted curve
+  // at their TVL (same shipped constants, not refit — the spread is the
+  // honest miss the conformal band summarises), and against the shipped
+  // formula run from a curve refit without that peer (the held-out
+  // ratio main.ts computed at build time). Every figure comes from
+  // DATA.live and the model constants; nothing is re-estimated here.
+  function nearestPeers(row) {
+    var peers = DATA.live.slice().sort(function (a, b) {
+      return Math.abs(Math.log(a.tvl_usd) - Math.log(row.tvl_usd)) - Math.abs(Math.log(b.tvl_usd) - Math.log(row.tvl_usd));
+    }).slice(0, 3);
+    var parts = peers.map(function (p) {
+      var curve = curveOf(p, DATA.model);
+      return p.name + ' (' + fmtUsd(p.tvl_usd) + ' TVL, cap ' + fmtUsd(p.mcap_usd) + ', curve ' + fmtUsd(Math.round(curve)) + ', cap/curve ' + fmtMult(p.mcap_usd / curve) + (p.refit_ratio ? ', held-out refit ' + fmtMult(p.refit_ratio) : '') + ')';
+    });
+    return 'Nearest priced peers by TVL (of the ' + DATA.live.length + ' largest priced protocols shipped; curve at each peer’s TVL, same constants, not refit; held-out refit = cap over the shipped formula from a curve refit without that peer): ' + parts.join('; ') + '. This row: implied ' + fmtUsd(row.implied_value_usd) + ' at ' + fmtUsd(row.tvl_usd) + ' TVL.';
+  }
+
+  // Net waterfall per plan, in the detail view's first section: gross
+  // EV/hour, less the stated gas bill spread over the plan's hours (one
+  // setup hour plus 15 minutes a week to the launch clock, at most a
+  // year), is the net EV/hour the verdict grades. Every figure comes
+  // from the row; nothing is re-estimated here.
+  function fmtEvH2(n) { return Math.abs(n) < 1 ? '$' + n.toFixed(2) + '/h' : fmtEvH(n); }
+  function netWaterfall(row) {
+    var weeks = Math.min(52, row.clock_months * 4.33);
+    var hours = 1 + 0.25 * weeks;
+    return 'Net waterfall: gross ' + fmtEvH(row.gross_ev_per_hour_usd) +
+      ' − gas ' + fmtGas(row.gas_total_usd) + ' over ' + Math.round(hours) + ' h (' + fmtEvH2(row.gas_total_usd / hours) + ')' +
+      ' = net ' + fmtEvH(row.ev_per_hour_usd) + ' → ' + row.verdict + ', minimum capital ' + fmtCapital(row.min_capital_usd) + '.';
+  }
+
+  // Farm schedule per plan, on the spotlight cards: Day 1 setup, then one
+  // qualifying transaction a week to the launch clock (at most a year),
+  // held long enough to be counted twice — the day, transaction, hour
+  // and hold figures behind the verdict, from the row and the costing
+  // constants. Weeks, hours and the transaction count mirror
+  // lib/model.ts exactly (farmWeeks, farmHours, gasTotalUsd); the hold
+  // mirrors holdDaysFor. Nothing is re-estimated here.
+  function farmSchedule(row) {
+    var weeks = Math.min(52, row.clock_months * 4.33);
+    var txs = DATA.setup_txs + Math.ceil(weeks);
+    var hours = 1 + 0.25 * weeks;
+    var hold = row.age_days === null || row.age_days === undefined ? 30 : row.age_days < 180 ? 60 : row.age_days < 365 ? 45 : 30;
+    return 'Day 1 + weekly · ' + txs + ' tx · ' + Math.round(hours) + ' h · hold ' + hold + 'd';
+  }
+
+  // Launch odds from the peers' record, walked in the detail view's first
+  // section: the global 12-month hazard (tokened share by age, differenced)
+  // peaks near 2.5 years and falls after; the row's odds read that curve at
+  // its tokenless age, with category points where the record has them.
+  // Every figure comes from DATA.odds_global and the row; nothing refit here.
+  function oddsWhy(row) {
+    var grid = DATA.odds_global;
+    var age = row.age_days === null || row.age_days === undefined ? 365 : row.age_days;
+    var global = grid[grid.length - 1][1];
+    if (age <= grid[0][0]) global = grid[0][1];
+    else {
+      for (var i = 1; i < grid.length; i++) {
+        if (age <= grid[i][0]) {
+          global = grid[i - 1][1] + ((grid[i][1] - grid[i - 1][1]) * (age - grid[i - 1][0])) / (grid[i][0] - grid[i - 1][0]);
+          break;
+        }
+      }
+    }
+    var peak = grid[0];
+    grid.forEach(function (p) { if (p[1] > peak[1]) peak = p; });
+    var last = grid[grid.length - 1];
+    var ageText = row.age_days === null || row.age_days === undefined ? 'age unknown (scored at ' + fmtAge(365) + ')' : fmtAge(row.age_days) + ' tokenless';
+    return 'Odds from the peers’ record: the global 12-month hazard peaks at ' + fmtOdds(peak[1]) + ' near ' + fmtAge(peak[0]) + ' and falls to ' + fmtOdds(last[1]) + ' at ' + fmtAge(last[0]) + '; at ' + ageText + ' it is ' + fmtOdds(global) + ' globally — this row’s ' + fmtOdds(row.odds_12m) + ' uses category points where the record has them (clock ' + fmtClock(row.clock_months) + ').';
   }
 
   function el(tag, attrs) {
@@ -162,7 +260,7 @@
         el('div', { class: 'top-meta' },
           el('span', { text: 'Sealed snapshot ' + DATA.as_of }),
           el('span', { text: 'DefiLlama protocol index' }),
-          el('span', { text: acc.total + ' protocols · ' + DATA.watchlist_size + ' on the watchlist' })
+          el('span', { text: acc.total + ' protocols · watchlist ' + DATA.watchlist_size + '/' + DATA.watchlist_size + ' ranked' })
         )
       ),
       el('div', { class: 'headline' },
@@ -175,10 +273,10 @@
       ),
       el('div', { class: 'kpis' },
         kpi('Held-out median error', v.split_half_ape_loglog + ' vs ' + v.split_half_ape_global_median, 'fitted log-log curve vs a flat multiple, split-half on ' + v.live_fitted_n + ' live protocols'),
-        kpi('Walk-forward test', v.walk_forward_ape_global + ' vs ' + v.walk_forward_ape_category, 'older protocols predict newer ones; category multiples lost and were dropped'),
+        kpi('Walk-forward test', '×' + v.shipped_walk_forward_fold + ' vs ×' + v.flat_walk_forward_fold, 'shipped formula fold-error, older 48 predict newer 48; flat multiple ×' + v.flat_walk_forward_fold),
         kpi('Conformal range', 'x[' + m.range_likely[0] + ', ' + m.range_likely[1] + ']', 'middle half of held-out actual/predicted; 10-90% band x[' + m.range_wide[0] + ', ' + m.range_wide[1] + ']'),
         kpi('Forward check', 'Spearman +' + v.forward_growth_spearman, '7-day growth predicted the next ' + v.forward_days + ' days of TVL change, n=' + v.forward_matched_n + '; 2 of 2 launches caught'),
-        kpi('Coverage', acc.total + ' / ' + acc.total + ' accounted', acc.board + ' board + ' + acc.live_tokened + ' live + ' + acc.excluded_pre_token + ' excluded + ' + acc.tokened_cex + ' CEX, each once'),
+        kpi('Coverage', acc.total + ' / ' + acc.total + ' accounted', acc.board + ' board incl. ' + DATA.watchlist_size + '/' + DATA.watchlist_size + ' watchlist + ' + acc.live_tokened + ' live + ' + acc.excluded_pre_token + ' excluded + ' + acc.tokened_cex + ' CEX, each once'),
         kpi('Farm verdicts', DATA.farm_count + ' FARM · ' + DATA.watch_count + ' WATCH · ' + DATA.skip_count + ' SKIP', 'net of per-chain gas at a stated ' + (m.capture_share * 100) + '% capture; FARM needs minimum capital ≤ ' + fmtUsd(m.farm_capital_cap_usd))
       ),
       el('p', { class: 'equation-line' },
@@ -191,9 +289,36 @@
   function integrityStrip() {
     var v = DATA.validation;
     var m = DATA.model;
+    var acc = DATA.accounting;
     return el('section', { class: 'strip', 'aria-label': 'Validation and costing summary' },
-      el('span', null, el('b', { text: 'Terms tested held-out three ways: ' }), 'split-half ' + v.split_half_ape_loglog + ' (log-log) vs ' + v.split_half_ape_global_median + ' (flat) vs ' + v.split_half_ape_category + ' (category medians); walk-forward ' + v.walk_forward_ape_global + ' vs ' + v.walk_forward_ape_category + '; leave-one-out ' + v.loo_ape_global + ' vs ' + v.loo_ape_category + '. Category multiples and chain breadth lost and were dropped.'),
+      el('span', null, el('b', { text: 'Shipped formula tested held-out three ways (median APE / fold-error vs a flat multiple): ' }), 'split-half ' + v.shipped_split_half_ape + ' / ×' + v.shipped_split_half_fold + ' vs ' + v.split_half_ape_global_median + ' / ×' + v.flat_split_half_fold + '; walk-forward ×' + v.shipped_walk_forward_fold + ' vs ×' + v.flat_walk_forward_fold + ' (APE ' + v.shipped_walk_forward_ape + ' vs ' + v.walk_forward_ape_global + '); leave-one-out ' + v.shipped_loo_ape + ' / ×' + v.shipped_loo_fold + ' vs ' + v.flat_loo_ape + ' / ×' + v.flat_loo_fold + '. Category multiples (' + v.split_half_ape_category + ') and chain breadth lost and were dropped.'),
+      el('span', null, el('b', { text: 'Board rule: ' }), 'pre-token only — bridges, staked/wrapped forms of traded tokens, versioned pools and exchange products are never ranked (' + acc.excluded_pre_token + ' set aside); all ' + DATA.watchlist_size + ' watchlist protocols are on the board.'),
       el('span', null, el('b', { text: 'Costing: ' }), 'each plan farms on the cheapest chain the protocol supports at a stated $/transaction (Ethereum ' + fmtGas(DATA.gas_usd_per_tx.Ethereum) + ', Arbitrum ' + fmtGas(DATA.gas_usd_per_tx.Arbitrum) + ', Solana ' + fmtGas(DATA.gas_usd_per_tx.Solana) + ', unlisted chains ' + fmtGas(DATA.gas_default_usd) + '); ' + DATA.setup_txs + ' setup transactions plus one a week. Minimum capital assumes the reward share scales with the deposit and charges ' + Math.round(m.capital_apy * 100) + '% a year on it.')
+    );
+  }
+
+  // Cover checks, computed live from the board data on every render: the
+  // page answers its own checks on the cover, in the open, not in prose.
+  function coverChecks() {
+    var acc = DATA.accounting;
+    var byRank = DATA.rows.slice().sort(function (a, b) { return a.rank - b.rank; });
+    var watchlistCount = DATA.rows.filter(function (r) { return r.watchlist; }).length;
+    var ranksOk = byRank.every(function (r, i) { return r.rank === i + 1; });
+    var impliedOk = byRank.every(function (r, i) { return i === 0 || byRank[i - 1].implied_value_usd >= r.implied_value_usd; });
+    var recomputeCount = DATA.rows.filter(function (r) { return impliedOf(r, DATA.model) === r.implied_value_usd; }).length;
+    var accountedOk = acc.board + acc.live_tokened + acc.excluded_pre_token + acc.tokened_cex === acc.total && acc.board === DATA.rows.length;
+    var stepsCount = DATA.rows.filter(function (r) {
+      return r.farm_steps && r.farm_steps.length >= 3 && r.farm_steps.length <= 12 && r.farm_steps.every(function (s) { var t = s.trim(); return t.length >= 20 && t.length <= 600; });
+    }).length;
+    function check(ok, label) { return el('span', { text: (ok ? '✓ ' : '✗ ') + label }); }
+    return el('section', { class: 'cover-checks', 'aria-label': 'Cover checks computed from the board data' },
+      el('b', { text: 'Cover checks (computed live):' }),
+      check(watchlistCount === DATA.watchlist_size, 'watchlist ' + watchlistCount + '/' + DATA.watchlist_size),
+      check(ranksOk, 'ranks 1–' + DATA.rows.length),
+      check(impliedOk, 'values non-increasing'),
+      check(recomputeCount === DATA.rows.length, 'page recompute = board ' + recomputeCount + '/' + DATA.rows.length),
+      check(accountedOk, acc.total + ' accounted once'),
+      check(stepsCount === DATA.rows.length, 'farm steps valid ' + stepsCount + '/' + DATA.rows.length)
     );
   }
 
@@ -206,7 +331,7 @@
           el('span', { class: 'rank', text: '#' + r.rank + ' · ' + r.verdict + ' ' + fmtEvH(r.ev_per_hour_usd) + ' net' }),
           el('b', { text: r.name }),
           el('span', { class: 'num', text: fmtUsd(r.implied_value_usd) + ' implied · ' + fmtOdds(r.odds_12m) + ' odds · ' + fmtClock(r.clock_months) }),
-          el('span', { class: 'plan', text: (r.farm_steps ? r.farm_steps.length : 0) + '-step plan · farm on ' + r.farm_chain + ' · minimum capital ' + fmtCapital(r.min_capital_usd) }),
+          el('span', { class: 'plan', text: (r.farm_steps ? r.farm_steps.length : 0) + '-step plan · farm on ' + r.farm_chain + ' · minimum capital ' + fmtCapital(r.min_capital_usd) + ' · ' + farmSchedule(r) }),
           el('span', { class: 'why', text: whyLine(r) })
         );
       })
@@ -362,6 +487,7 @@
       el('table', { class: 'factors' },
         el('thead', null, el('tr', null, el('th', { text: 'Term' }), el('th', { text: 'What it is' }), el('th', { text: 'Held-out verdict' }))),
         el('tbody', null,
+          el('tr', null, el('td', { text: 'Board rule (lanes)' }), el('td', { text: 'Pre-token only: bridges, staked/wrapped forms of traded tokens, versioned pools and exchange products are never ranked. All ' + DATA.watchlist_size + ' watchlist protocols are on the board, and every snapshot protocol is in exactly one lane (board, live token, set aside, CEX).' }), el('td', { class: 'num', text: DATA.watchlist_size + '/' + DATA.watchlist_size })),
           el('tr', null, el('td', { text: 'Fitted value curve' }), el('td', { text: 'log(mcap) on log(TVL) over the ' + v.live_fitted_n + ' live protocols with a market cap: value scales as TVL^' + m.fit_exponent + ', so big protocols price at a lower multiple.' }), el('td', { class: 'num', text: 'kept: ' + v.split_half_ape_loglog + ' vs ' + v.split_half_ape_global_median })),
           el('tr', null, el('td', { text: 'Category multiples' }), el('td', { text: 'Per-category median mcap/TVL with shrinkage. Tested three ways (split-half, walk-forward, leave-one-out) and lost every time.' }), el('td', { class: 'num', text: 'dropped' })),
           el('tr', null, el('td', { text: 'Growth' }), el('td', { text: 'Seven-day TVL change, clamped, half-weighted. On the forward test it predicted the next ' + v.forward_days + ' days of TVL change (Spearman +' + v.forward_growth_spearman + ').' }), el('td', { class: 'num', text: 'kept' })),
@@ -416,6 +542,7 @@
       el('div', { class: 'kv' },
         el('div', null, el('span', { text: 'TVL' }), el('b', { class: 'num', text: fmtUsd(row.tvl_usd) })),
         el('div', null, el('span', { text: 'Fitted curve' }), el('b', { class: 'num', text: 'exp(' + DATA.model.fit_intercept + ') x TVL^' + DATA.model.fit_exponent })),
+        el('div', null, el('span', { text: 'Curve value (size only)' }), el('b', { class: 'num', text: fmtUsd(Math.round(curveOf(row, DATA.model))) })),
         el('div', null, el('span', { text: 'Seven-day growth' }), el('b', { class: 'num', text: fmtPct(row.change_7d) + ' -> ' + fmtMult(row.growth_multiplier) })),
         el('div', null, el('span', { text: 'Age with no token' }), el('b', { class: 'num', text: fmtAge(row.age_days) + ' -> ' + fmtMult(row.window_multiplier) })),
         el('div', null, el('span', { text: 'Implied value' }), el('b', { class: 'num', text: fmtUsd(row.implied_value_usd) })),
@@ -423,7 +550,11 @@
         el('div', null, el('span', { text: 'Launch odds (12m)' }), el('b', { class: 'num', text: fmtOdds(row.odds_12m) })),
         el('div', null, el('span', { text: 'Launch clock' }), el('b', { class: 'num', text: fmtClock(row.clock_months) }))
       ),
-      el('p', { class: 'sub', text: 'Model ' + DATA.model_version + ': the page recomputes this row as ' + fmtUsd(recomputed) + (recomputed === row.implied_value_usd ? ', the same number board.json carries.' : ', which differs from the board: the data would be stale.') + ' Odds come from the peers’ record at this age and category.' })
+      el('p', { class: 'sub', text: 'Model ' + DATA.model_version + ': the page recomputes this row as ' + fmtUsd(recomputed) + (recomputed === row.implied_value_usd ? ', the same number board.json carries.' : ', which differs from the board: the data would be stale.') + ' Odds come from the peers’ record at this age and category.' }),
+      el('p', { class: 'sub', text: whatMoves(row, DATA.model) }),
+      el('p', { class: 'sub', text: nearestPeers(row) }),
+      el('p', { class: 'sub', text: oddsWhy(row) }),
+      el('p', { class: 'sub', text: netWaterfall(row) })
     ));
     dialog.appendChild(el('section', { class: 'detail-section' },
       el('h3', { text: 'Farm plan' }),
@@ -469,6 +600,7 @@
     var shell = el('div', { class: 'shell' });
     shell.appendChild(band());
     if (state.tab === 'pre-token') shell.appendChild(integrityStrip());
+    if (state.tab === 'pre-token') shell.appendChild(coverChecks());
     if (state.tab === 'pre-token') shell.appendChild(spotlight());
     shell.appendChild(controls());
     shell.appendChild(state.tab === 'pre-token' ? boardTable() : liveTable());

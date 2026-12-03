@@ -9,10 +9,13 @@ alone, and re-runs the held-out tests that decided which terms survived:
   * leave-one-out inside each category with at least 8 live protocols,
 
 all scored by median absolute percentage error against live market caps.
-It also derives the conformal residual bands of the shipped formula and the
-peers'-record launch-odds curves, and — given a fresh DefiLlama protocols
-file as a second argument — repeats the out-of-sample check (launches since
-the snapshot, and whether 7-day growth predicted the forward TVL move).
+The shipped formula itself (log-log x growth x window) is then put through
+the same three tests against the flat global multiple, scored by median APE
+and by median fold-error. It also derives the conformal residual bands of
+the shipped formula and the peers'-record launch-odds curves, and — given a
+fresh DefiLlama protocols file as a second argument — repeats the
+out-of-sample check (launches since the snapshot, and whether 7-day growth
+predicted the forward TVL move).
 Fresh data is used for validation only; the board is computed from the
 sealed snapshot by lib/model.ts, never from fresh data.
 
@@ -45,6 +48,16 @@ SHIPPED = {
     "loo_ape_category": 0.885,
     "range_likely": [0.324, 4.685],
     "range_wide": [0.048, 8.946],
+    "shipped_split_half_ape": 0.859,
+    "shipped_split_half_fold": 3.74,
+    "flat_split_half_fold": 5.40,
+    "shipped_walk_forward_ape": 0.888,
+    "shipped_walk_forward_fold": 3.03,
+    "flat_walk_forward_fold": 5.29,
+    "shipped_loo_ape": 0.866,
+    "shipped_loo_fold": 3.46,
+    "flat_loo_ape": 0.874,
+    "flat_loo_fold": 4.86,
 }
 
 
@@ -224,6 +237,39 @@ def main():
     band_wide = [round(quantile(ratios, 0.10), 3), round(quantile(ratios, 0.90), 3)]
     print(f"[conformal] shipped-formula residuals: middle half x{band_likely}, 10-90% x{band_wide}")
 
+    # The shipped formula itself (log-log x growth x window), tested three
+    # ways against the flat global multiple: split-half (above), walk-forward
+    # (fit the curve on the older half by listing date, predict the newer),
+    # and leave-one-out (refit the curve without each live protocol in
+    # turn). Scored by median APE and by median fold-error (the symmetric
+    # multiplicative miss, max(pred/actual, actual/pred)).
+    def fold_list(preds):
+        return [max(pr / ac, ac / pr) for pr, ac in preds if pr > 0]
+
+    sh_preds = [(shipped_pred(p, a_a, b_a), p["mcap_usd"]) for p in half_b] + [
+        (shipped_pred(p, a_b, b_b), p["mcap_usd"]) for p in half_a
+    ]
+    fl_preds = [(p["tvl_usd"] * g_a, p["mcap_usd"]) for p in half_b] + [
+        (p["tvl_usd"] * g_b, p["mcap_usd"]) for p in half_a
+    ]
+    sh_ape = median([abs(pr - ac) / ac for pr, ac in sh_preds])
+    print(f"[shipped split-half] APE {sh_ape:.3f} fold x{median(fold_list(sh_preds)):.2f}  (flat fold x{median(fold_list(fl_preds)):.2f})")
+
+    a_o, b_o = fit_loglog(older)
+    wf_sh_preds = [(shipped_pred(p, a_o, b_o), p["mcap_usd"]) for p in newer]
+    wf_fl_preds = [(p["tvl_usd"] * g_o, p["mcap_usd"]) for p in newer]
+    wf_sh_ape = median([abs(pr - ac) / ac for pr, ac in wf_sh_preds])
+    print(f"[shipped walk-forward] APE {wf_sh_ape:.3f} fold x{median(fold_list(wf_sh_preds)):.2f}  (flat fold x{median(fold_list(wf_fl_preds)):.2f}, n_test={len(newer)})")
+
+    loo_sh_preds, loo_fl_preds = [], []
+    for i, p in enumerate(live):
+        a_i, b_i = fit_loglog(live[:i] + live[i + 1:])
+        loo_sh_preds.append((shipped_pred(p, a_i, b_i), p["mcap_usd"]))
+        loo_fl_preds.append((p["tvl_usd"] * global_med, p["mcap_usd"]))
+    loo_sh_ape = median([abs(pr - ac) / ac for pr, ac in loo_sh_preds])
+    loo_fl_ape = median([abs(pr - ac) / ac for pr, ac in loo_fl_preds])
+    print(f"[shipped leave-one-out] APE {loo_sh_ape:.3f} fold x{median(fold_list(loo_sh_preds)):.2f}  (flat APE {loo_fl_ape:.3f} fold x{median(fold_list(loo_fl_preds)):.2f}, n={len(live)})")
+
     # Launch odds from the peers' record.
     pool_all = [p for p in protos if p["category"] != "CEX"]
     for p in pool_all:
@@ -308,6 +354,16 @@ def main():
         ("loo_ape_category", round(median(loo_cat), 3), SHIPPED["loo_ape_category"]),
         ("range_likely", band_likely, SHIPPED["range_likely"]),
         ("range_wide", band_wide, SHIPPED["range_wide"]),
+        ("shipped_split_half_ape", round(sh_ape, 3), SHIPPED["shipped_split_half_ape"]),
+        ("shipped_split_half_fold", round(median(fold_list(sh_preds)), 2), SHIPPED["shipped_split_half_fold"]),
+        ("flat_split_half_fold", round(median(fold_list(fl_preds)), 2), SHIPPED["flat_split_half_fold"]),
+        ("shipped_walk_forward_ape", round(wf_sh_ape, 3), SHIPPED["shipped_walk_forward_ape"]),
+        ("shipped_walk_forward_fold", round(median(fold_list(wf_sh_preds)), 2), SHIPPED["shipped_walk_forward_fold"]),
+        ("flat_walk_forward_fold", round(median(fold_list(wf_fl_preds)), 2), SHIPPED["flat_walk_forward_fold"]),
+        ("shipped_loo_ape", round(loo_sh_ape, 3), SHIPPED["shipped_loo_ape"]),
+        ("shipped_loo_fold", round(median(fold_list(loo_sh_preds)), 2), SHIPPED["shipped_loo_fold"]),
+        ("flat_loo_ape", round(loo_fl_ape, 3), SHIPPED["flat_loo_ape"]),
+        ("flat_loo_fold", round(median(fold_list(loo_fl_preds)), 2), SHIPPED["flat_loo_fold"]),
     ]
     print("\n[shipped-constant check]")
     ok = True
@@ -334,6 +390,16 @@ def main():
             "loo_median_ape_category": round(median(loo_cat), 3),
             "conformal_range_likely": band_likely,
             "conformal_range_wide": band_wide,
+            "shipped_split_half_median_ape": round(sh_ape, 3),
+            "shipped_split_half_median_fold": round(median(fold_list(sh_preds)), 2),
+            "flat_split_half_median_fold": round(median(fold_list(fl_preds)), 2),
+            "shipped_walk_forward_median_ape": round(wf_sh_ape, 3),
+            "shipped_walk_forward_median_fold": round(median(fold_list(wf_sh_preds)), 2),
+            "flat_walk_forward_median_fold": round(median(fold_list(wf_fl_preds)), 2),
+            "shipped_loo_median_ape": round(loo_sh_ape, 3),
+            "shipped_loo_median_fold": round(median(fold_list(loo_sh_preds)), 2),
+            "flat_loo_median_ape": round(loo_fl_ape, 3),
+            "flat_loo_median_fold": round(median(fold_list(loo_fl_preds)), 2),
         },
         "odds_global_smoothed": odds_global,
         "odds_by_category_smoothed": odds_cat,
