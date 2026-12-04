@@ -153,6 +153,17 @@ tbody tr[data-selected="true"] { background: var(--accent-soft); }
 .steps b { display: block; font-weight: 500; }
 .cost { color: var(--muted); font-size: 12px; font-family: var(--font-num); }
 
+/* Pins and side-by-side compare. */
+.pin-btn { min-height: 30px; padding: 0 10px; border: 1px solid var(--line); border-radius: 999px; background: var(--surface); color: var(--muted); font-size: 12px; font-weight: 600; white-space: nowrap; }
+.pin-btn[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: #fff; }
+.compare-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; margin-bottom: 12px; padding: 10px 14px; background: var(--accent-soft); border: 1px solid var(--line); border-radius: 10px; font-size: 13px; color: var(--ink-soft); }
+.detail-actions { display: flex; gap: 8px; align-items: center; flex: none; }
+.detail.compare { width: min(880px, 96vw); }
+.compare-table { font-size: 12.5px; }
+.compare-table th, .compare-table td { padding: 6px 8px; }
+.compare-table .better { color: var(--accent-deep); font-weight: 700; }
+.compare-table .num { white-space: normal; }
+
 @media (max-width: 1180px) { .kpis { grid-template-columns: repeat(3, minmax(0, 1fr)); } .spot { grid-template-columns: repeat(3, minmax(0, 1fr)); } .gas-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
 @media (max-width: 860px) {
   .shell { padding: 0 14px 36px; }

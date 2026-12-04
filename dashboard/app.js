@@ -16,23 +16,22 @@
 // 0.874 / x4.86 (128 refits). Conformal bands from split-half residuals of
 // the shipped formula: middle half x[0.324, 4.685], 10-90% x[0.048, 8.946].
 // Forward check 13 days out: growth Spearman +0.353 (n=294), 2 launches
-// caught. Each detail view decomposes its row's value — fitted curve on TVL
-// size, then the growth multiplier, then the age window — so what moves
-// the value is stated per row, in dollars, shows its nearest priced peers
-// by TVL against the curve and against a curve refit without each peer
-// (held-out), walks the peers'-record hazard
-// behind its launch odds, walks each farm verdict
-// gross to net of gas, and states each spotlight plan's schedule
-// (Day 1 setup, weekly transactions, hours, hold). 198 rows; all 758 snapshot
-// protocols accounted exactly once.
+// caught. Each detail view decomposes its row's value (curve on TVL size,
+// then growth, then age window) in dollars, shows nearest priced peers
+// against the curve and a refit without each peer (held-out), walks the
+// hazard behind its odds and each verdict gross to net, and states the
+// plan schedule (Day 1, weekly, hours, hold) with the step count up top.
+// 198 rows; all 758 snapshot protocols accounted exactly once.
 // Verdicts: 18 FARM / 90 WATCH / 90 SKIP, net of per-chain gas at a stated
 // $/transaction, FARM additionally requiring minimum viable capital <= $1,000.
+// The board also pins up to four rows for a side-by-side compare (pins in
+// the address, so a comparison is a link) and exports CSV, rows' figures only.
 (function () {
   'use strict';
   var DATA = window.RADAR;
   if (!DATA) return;
   var app = document.getElementById('board');
-  var state = { q: '', category: 'all', chain: 'all', verdict: 'all', watchlistOnly: false, tab: 'pre-token', sort: 'implied', dir: -1, selected: null };
+  var state = { q: '', category: 'all', chain: 'all', verdict: 'all', watchlistOnly: false, tab: 'pre-token', sort: 'implied', dir: -1, selected: null, pins: [], compare: false };
 
   var usd = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 0 });
   function fmtUsd(n) {
@@ -78,14 +77,10 @@
       '; tokenless age moves it ' + fmtMult(row.window_multiplier) + ' to ' + fmtUsd(row.implied_value_usd) + ' implied.';
   }
 
-  // Nearest priced peers by TVL, in the detail view's first section: the
-  // three priced protocols shipped in data.js whose TVL sits closest to
-  // this row's, with their actual market caps against the fitted curve
-  // at their TVL (same shipped constants, not refit — the spread is the
-  // honest miss the conformal band summarises), and against the shipped
-  // formula run from a curve refit without that peer (the held-out
-  // ratio main.ts computed at build time). Every figure comes from
-  // DATA.live and the model constants; nothing is re-estimated here.
+  // Nearest priced peers by TVL (detail first section): three priced
+  // protocols nearest in TVL, caps vs the fitted curve (same constants)
+  // and vs a curve refit without each peer (held-out ratio from main.ts).
+  // Figures from DATA.live + constants; nothing re-estimated here.
   function nearestPeers(row) {
     var peers = DATA.live.slice().sort(function (a, b) {
       return Math.abs(Math.log(a.tvl_usd) - Math.log(row.tvl_usd)) - Math.abs(Math.log(b.tvl_usd) - Math.log(row.tvl_usd));
@@ -111,13 +106,9 @@
       ' = net ' + fmtEvH(row.ev_per_hour_usd) + ' → ' + row.verdict + ', minimum capital ' + fmtCapital(row.min_capital_usd) + '.';
   }
 
-  // Farm schedule per plan, on the spotlight cards: Day 1 setup, then one
-  // qualifying transaction a week to the launch clock (at most a year),
-  // held long enough to be counted twice — the day, transaction, hour
-  // and hold figures behind the verdict, from the row and the costing
-  // constants. Weeks, hours and the transaction count mirror
-  // lib/model.ts exactly (farmWeeks, farmHours, gasTotalUsd); the hold
-  // mirrors holdDaysFor. Nothing is re-estimated here.
+  // Farm schedule (spotlight cards): Day 1 setup, then weekly to the
+  // clock (max a year). Weeks/hours/tx mirror lib/model.ts (farmWeeks,
+  // farmHours, gasTotalUsd); hold mirrors holdDaysFor. Nothing refit.
   function farmSchedule(row) {
     var weeks = Math.min(52, row.clock_months * 4.33);
     var txs = DATA.setup_txs + Math.ceil(weeks);
@@ -149,6 +140,83 @@
     var last = grid[grid.length - 1];
     var ageText = row.age_days === null || row.age_days === undefined ? 'age unknown (scored at ' + fmtAge(365) + ')' : fmtAge(row.age_days) + ' tokenless';
     return 'Odds from the peers’ record: the global 12-month hazard peaks at ' + fmtOdds(peak[1]) + ' near ' + fmtAge(peak[0]) + ' and falls to ' + fmtOdds(last[1]) + ' at ' + fmtAge(last[0]) + '; at ' + ageText + ' it is ' + fmtOdds(global) + ' globally — this row’s ' + fmtOdds(row.odds_12m) + ' uses category points where the record has them (clock ' + fmtClock(row.clock_months) + ').';
+  }
+
+  // Pins + side-by-side compare (up to four rows, better figure marked;
+  // pins in the hash, so a comparison is a link) and CSV export.
+  function pinnedRows() {
+    return state.pins.map(function (s) { return DATA.rows.find(function (r) { return r.slug === s; }); }).filter(Boolean);
+  }
+  function togglePin(slug) {
+    var at = state.pins.indexOf(slug);
+    if (at >= 0) state.pins.splice(at, 1);
+    else if (state.pins.length < 4) state.pins.push(slug);
+    if (state.pins.length < 2) state.compare = false;
+    writeHash(); render();
+  }
+  function pinButton(row) {
+    var pinned = state.pins.indexOf(row.slug) >= 0;
+    return el('button', { type: 'button', class: 'pin-btn', 'aria-pressed': pinned ? 'true' : 'false', 'aria-label': (pinned ? 'Unpin ' : 'Pin ') + row.name, text: pinned ? 'Pinned' : 'Pin', onclick: function (e) { e.stopPropagation(); togglePin(row.slug); } });
+  }
+  function compareBar() {
+    var pinned = pinnedRows();
+    if (!pinned.length) return null;
+    return el('section', { class: 'compare-bar', 'aria-label': 'Pinned protocols' },
+      el('span', { text: pinned.length + ' pinned: ' + pinned.map(function (r) { return r.name; }).join(', ') }),
+      el('button', { type: 'button', class: 'button primary', text: 'Compare side by side', disabled: pinned.length < 2 ? 'disabled' : null, onclick: function () { state.compare = true; writeHash(); openCompare(); } }),
+      el('button', { type: 'button', class: 'button', text: 'Clear pins', onclick: function () { state.pins = []; state.compare = false; writeHash(); render(); } }),
+      el('span', { class: 'sub', text: 'Pins live in the address: a comparison is a link.' }));
+  }
+  var compareDialog = el('dialog', { class: 'detail compare', id: 'compare', 'aria-labelledby': 'compare-title' });
+  compareDialog.addEventListener('close', function () { state.compare = false; writeHash(); });
+  function openCompare() {
+    var pinned = pinnedRows();
+    if (pinned.length < 2) return;
+    state.compare = true;
+    compareDialog.textContent = '';
+    function metric(label, key, text, better) {
+      var vals = pinned.map(function (r) {
+        var v = key ? r[key] : 0;
+        return v === null || v === undefined ? (better === 'min' ? Infinity : -Infinity) : v;
+      });
+      var best = better === 'max' ? Math.max.apply(null, vals) : better === 'min' ? Math.min.apply(null, vals) : null;
+      var distinct = new Set(vals).size > 1;
+      return el('tr', null, el('th', { scope: 'row', text: label }),
+        pinned.map(function (r, i) { return el('td', { class: 'num' + (better !== null && distinct && vals[i] === best ? ' better' : ''), text: text(r) }); }));
+    }
+    compareDialog.appendChild(el('div', { class: 'detail-head' },
+      el('div', null,
+        el('span', { class: 'brand-name', text: 'Side by side, the better figure in each row marked' }),
+        el('h2', { id: 'compare-title', text: 'Compare ' + pinned.length + ' pinned protocols' })),
+      el('button', { class: 'close', type: 'button', 'aria-label': 'Close compare', text: 'Close', onclick: function () { compareDialog.close(); } })));
+    compareDialog.appendChild(el('div', { class: 'table-wrap' },
+      el('table', { class: 'compare-table' },
+        el('thead', null, el('tr', null, el('th', { scope: 'col', text: '' }),
+          pinned.map(function (r) { return el('th', { scope: 'col' }, el('b', { text: r.name }), el('span', { class: 'sub', text: ' ' + (r.category || 'Other') })); }))),
+        el('tbody', null, [
+          ['Rank', 'rank', function (r) { return '#' + r.rank; }, 'min'],
+          ['Implied value', 'implied_value_usd', function (r) { return fmtUsd(r.implied_value_usd); }, 'max'],
+          ['Likely range', null, function (r) { return fmtUsd(r.value_low_usd) + ' – ' + fmtUsd(r.value_high_usd); }, null],
+          ['TVL', 'tvl_usd', function (r) { return fmtUsd(r.tvl_usd); }, 'max'],
+          ['7-day change', 'change_7d', function (r) { return fmtPct(r.change_7d); }, 'max'],
+          ['No token for', null, function (r) { return fmtAge(r.age_days); }, null],
+          ['Launch odds (12m)', 'odds_12m', function (r) { return fmtOdds(r.odds_12m); }, 'max'],
+          ['Launch clock', 'clock_months', function (r) { return fmtClock(r.clock_months); }, 'min'],
+          ['Minimum capital', 'min_capital_usd', function (r) { return fmtCapital(r.min_capital_usd); }, 'min'],
+          ['Net EV/hour', 'ev_per_hour_usd', function (r) { return fmtEvH(r.ev_per_hour_usd); }, 'max'],
+          ['Verdict', null, function (r) { return r.verdict; }, null],
+          ['Farm', null, function (r) { return r.farm_chain + ' · ' + farmSchedule(r).replace('Day 1 + weekly · ', ''); }, null]
+        ].map(function (m) { return metric(m[0], m[1], m[2], m[3]); })))));
+    compareDialog.appendChild(el('p', { class: 'sub', text: 'Row figures only; implied value recomputes to board.json on every row (cover checks).' }));
+    if (typeof compareDialog.showModal === 'function') { if (!compareDialog.open) compareDialog.showModal(); }
+    else compareDialog.setAttribute('open', '');
+  }
+  function exportCsv() {
+    var keys = ['rank', 'slug', 'name', 'category', 'tvl_usd', 'change_7d', 'age_days', 'implied_value_usd', 'value_low_usd', 'value_high_usd', 'odds_12m', 'clock_months', 'min_capital_usd', 'ev_per_hour_usd', 'verdict', 'farm_chain'];
+    function q(v) { var s = v === null || v === undefined ? '' : String(v); return /[",\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; }
+    var lines = [keys.join(',')].concat(sortedRows(rows()).map(function (r) { return keys.map(function (k) { return q(r[k]); }).join(','); }));
+    var a = el('a', { href: URL.createObjectURL(new Blob([lines.join('\n') + '\n'], { type: 'text/csv' })), download: 'token-radar-board.csv' });
+    document.body.appendChild(a); a.click(); a.remove();
   }
 
   function el(tag, attrs) {
@@ -195,6 +263,12 @@
     if (params.get('watchlist')) state.watchlistOnly = params.get('watchlist') === '1';
     if (params.get('tab')) state.tab = params.get('tab');
     if (params.get('sort')) state.sort = params.get('sort');
+    if (params.get('pin')) {
+      var known = {};
+      DATA.rows.forEach(function (r) { known[r.slug] = true; });
+      state.pins = params.get('pin').split(',').filter(function (s, i, all) { return known[s] && all.indexOf(s) === i; }).slice(0, 4);
+    }
+    if (params.get('compare') === '1') state.compare = true;
   }
   function writeHash() {
     var params = new URLSearchParams();
@@ -206,6 +280,8 @@
     if (state.tab !== 'pre-token') params.set('tab', state.tab);
     if (state.sort !== 'implied') params.set('sort', state.sort);
     if (state.selected) params.set('p', state.selected);
+    if (state.pins.length) params.set('pin', state.pins.join(','));
+    if (state.compare) params.set('compare', '1');
     var next = params.toString();
     if (next) window.history.replaceState(null, '', '#' + next);
     else window.history.replaceState(null, '', window.location.pathname + window.location.search);
@@ -376,6 +452,7 @@
       el('div', { class: 'field' }, el('label', { for: 'sort', text: 'Sort by' }), sort),
       el('label', { class: 'check' }, wl, 'Watchlist only'),
       el('div', { class: 'field' }, el('span', { class: 'sub', text: 'Token status' }), el('div', { class: 'tabs' }, pre, live)),
+      el('div', { class: 'field' }, el('span', { class: 'sub', text: 'Board data' }), el('button', { type: 'button', class: 'button', text: 'Export CSV', onclick: function () { exportCsv(); } })),
       el('span', { class: 'count', text: state.tab === 'pre-token' ? rows().length + ' rows shown' : DATA.live.length + ' live-token protocols' })
     );
   }
@@ -427,14 +504,15 @@
         el('td', { class: 'num', text: fmtOdds(r.odds_12m) }),
         el('td', { class: 'num', text: fmtClock(r.clock_months) }),
         el('td', { class: 'num', text: fmtCapital(r.min_capital_usd) }),
-        el('td', null, el('span', { class: 'badge verdict-' + r.verdict.toLowerCase(), text: r.verdict + ' ' + fmtEvH(r.ev_per_hour_usd) }))
+        el('td', null, el('span', { class: 'badge verdict-' + r.verdict.toLowerCase(), text: r.verdict + ' ' + fmtEvH(r.ev_per_hour_usd) })),
+        el('td', null, pinButton(r))
       );
       tbody.appendChild(tr);
     });
     return el('div', { class: 'panel' },
       el('div', { class: 'table-wrap' },
         el('table', null,
-          el('caption', { class: 'sub', text: 'Pre-token protocols, strongest fitted launch value first. The range under each value is the middle-half conformal band; the verdict is $/hour net of per-chain gas, and minimum capital is the smallest deposit whose expected reward covers the plan’s costs. Select a row for its model and farm plan.' }),
+          el('caption', { class: 'sub', text: 'Pre-token protocols, strongest fitted launch value first. The range under each value is the middle-half conformal band; the verdict is $/hour net of per-chain gas, and minimum capital is the smallest deposit whose expected reward covers the plan’s costs. Select a row for its model and farm plan, or pin up to four rows to compare them side by side.' }),
           el('thead', null, el('tr', null,
             sortHeader('implied', 'Rank'),
             sortHeader('name', 'Protocol'),
@@ -445,7 +523,8 @@
             sortHeader('odds', 'Odds 12m'),
             sortHeader('clock', 'Clock'),
             sortHeader('capital', 'Min capital'),
-            sortHeader('ev', 'Verdict (net)')
+            sortHeader('ev', 'Verdict (net)'),
+            el('th', { scope: 'col', text: 'Compare' })
           )),
           tbody
         )
@@ -535,7 +614,10 @@
         el('h2', { id: 'detail-title', text: row.name }),
         el('p', { class: 'sub', text: (row.category || 'Other') + ' on ' + (row.chains && row.chains.length ? row.chains.join(', ') : 'an unnamed chain') })
       ),
-      el('button', { class: 'close', type: 'button', 'aria-label': 'Close details', text: 'Close', onclick: function () { dialog.close(); } })
+      el('div', { class: 'detail-actions' },
+        pinButton(row),
+        el('button', { class: 'close', type: 'button', 'aria-label': 'Close details', text: 'Close', onclick: function () { dialog.close(); } })
+      )
     ));
     dialog.appendChild(el('section', { class: 'detail-section' },
       el('h3', { text: 'Implied value, odds and verdict' }),
@@ -554,7 +636,8 @@
       el('p', { class: 'sub', text: whatMoves(row, DATA.model) }),
       el('p', { class: 'sub', text: nearestPeers(row) }),
       el('p', { class: 'sub', text: oddsWhy(row) }),
-      el('p', { class: 'sub', text: netWaterfall(row) })
+      el('p', { class: 'sub', text: netWaterfall(row) }),
+      el('p', { class: 'sub', text: 'Farm plan: ' + (row.farm_steps ? row.farm_steps.length : 0) + ' steps on ' + row.farm_chain + ' at ' + fmtGas(row.gas_per_tx_usd) + ' a transaction — ' + farmSchedule(row) + '; full steps with per-step cost and time below.' })
     ));
     dialog.appendChild(el('section', { class: 'detail-section' },
       el('h3', { text: 'Farm plan' }),
@@ -603,12 +686,18 @@
     if (state.tab === 'pre-token') shell.appendChild(coverChecks());
     if (state.tab === 'pre-token') shell.appendChild(spotlight());
     shell.appendChild(controls());
+    if (state.tab === 'pre-token') {
+      var bar = compareBar();
+      if (bar) shell.appendChild(bar);
+    }
     shell.appendChild(state.tab === 'pre-token' ? boardTable() : liveTable());
     if (state.tab === 'pre-token') shell.appendChild(modelPanel());
     app.appendChild(shell);
     app.setAttribute('aria-busy', 'false');
     if (!dialog.isConnected) app.appendChild(dialog);
-    if (state.selected) openDetail(state.selected);
+    if (!compareDialog.isConnected) app.appendChild(compareDialog);
+    if (state.compare && pinnedRows().length >= 2) openCompare();
+    else if (state.selected) openDetail(state.selected);
   }
 
   readHash();
