@@ -66,6 +66,13 @@ a { color: var(--accent-deep); }
 .strip { display: flex; flex-wrap: wrap; gap: 6px 20px; padding: 12px 2px 4px; font-size: 12.5px; line-height: 1.5; color: var(--ink-soft); }
 .strip b { font-weight: 600; }
 
+/* Out-of-sample evidence table on the cover. */
+.evidence { margin-top: 10px; padding: 10px 12px; background: var(--surface); border: 1px solid var(--line); border-radius: 10px; font-size: 12.5px; }
+.evidence b { color: var(--accent-deep); font-weight: 650; }
+.evidence-table { width: 100%; border-collapse: collapse; margin-top: 6px; }
+.evidence-table th, .evidence-table td { padding: 3px 8px; text-align: left; border-top: 1px solid var(--line); }
+.evidence .sub { display: block; margin-top: 6px; }
+
 /* Cover checks: the board's own checks, answered on the cover. */
 .cover-checks { display: flex; flex-wrap: wrap; gap: 4px 16px; align-items: center; margin-top: 10px; padding: 8px 12px; background: var(--accent-soft); border: 1px solid var(--line); border-radius: 10px; font-size: 13px; color: var(--ink-soft); }
 .cover-checks b { color: var(--accent-deep); font-weight: 650; }

@@ -58,6 +58,9 @@ SHIPPED = {
     "shipped_loo_fold": 3.46,
     "flat_loo_ape": 0.874,
     "flat_loo_fold": 4.86,
+    "wf_band_likely_coverage": 0.542,
+    "wf_band_wide_coverage": 0.771,
+    "wf_band_n": 48,
 }
 
 
@@ -261,6 +264,15 @@ def main():
     wf_sh_ape = median([abs(pr - ac) / ac for pr, ac in wf_sh_preds])
     print(f"[shipped walk-forward] APE {wf_sh_ape:.3f} fold x{median(fold_list(wf_sh_preds)):.2f}  (flat fold x{median(fold_list(wf_fl_preds)):.2f}, n_test={len(newer)})")
 
+    # Range calibration: the shipped conformal bands were derived from
+    # split-half residuals, so measuring them on the walk-forward
+    # predictions (curve fit on the older half, newer half predicted) is
+    # out-of-sample for the bands. Stated: middle half 50%, 10-90% 80%.
+    wf_ratios = [ac / pr for pr, ac in wf_sh_preds if pr > 0]
+    wf_cov_likely = sum(1 for r in wf_ratios if band_likely[0] <= r <= band_likely[1]) / len(wf_ratios)
+    wf_cov_wide = sum(1 for r in wf_ratios if band_wide[0] <= r <= band_wide[1]) / len(wf_ratios)
+    print(f"[range check] walk-forward n={len(wf_ratios)}: middle-half band held {wf_cov_likely:.3f} (stated 0.50), 10-90% band held {wf_cov_wide:.3f} (stated 0.80)")
+
     loo_sh_preds, loo_fl_preds = [], []
     for i, p in enumerate(live):
         a_i, b_i = fit_loglog(live[:i] + live[i + 1:])
@@ -364,6 +376,9 @@ def main():
         ("shipped_loo_fold", round(median(fold_list(loo_sh_preds)), 2), SHIPPED["shipped_loo_fold"]),
         ("flat_loo_ape", round(loo_fl_ape, 3), SHIPPED["flat_loo_ape"]),
         ("flat_loo_fold", round(median(fold_list(loo_fl_preds)), 2), SHIPPED["flat_loo_fold"]),
+        ("wf_band_likely_coverage", round(wf_cov_likely, 3), SHIPPED["wf_band_likely_coverage"]),
+        ("wf_band_wide_coverage", round(wf_cov_wide, 3), SHIPPED["wf_band_wide_coverage"]),
+        ("wf_band_n", len(wf_ratios), SHIPPED["wf_band_n"]),
     ]
     print("\n[shipped-constant check]")
     ok = True
@@ -400,6 +415,9 @@ def main():
             "shipped_loo_median_fold": round(median(fold_list(loo_sh_preds)), 2),
             "flat_loo_median_ape": round(loo_fl_ape, 3),
             "flat_loo_median_fold": round(median(fold_list(loo_fl_preds)), 2),
+            "wf_band_likely_coverage": round(wf_cov_likely, 3),
+            "wf_band_wide_coverage": round(wf_cov_wide, 3),
+            "wf_band_n": len(wf_ratios),
         },
         "odds_global_smoothed": odds_global,
         "odds_by_category_smoothed": odds_cat,

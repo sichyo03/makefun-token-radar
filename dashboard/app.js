@@ -1,31 +1,6 @@
-// Token Radar, radar-4 dashboard. Renders window.RADAR (written by main.ts
-// beside dashboard/) as a ranked board of pre-token protocols: fitted launch
-// values with conformal ranges, launch odds from the peers' record, a launch
-// clock, and farm verdicts costed per chain in $/hour at minimum viable
-// capital. No network: every figure on the page comes out of data.js, and the
-// page recomputes each row's implied value from the model's own constants.
-//
-// The methodology the first screen headlines, in numbers: implied value =
-// exp(6.964567) x TVL^0.5223 x growth x window, fitted by OLS on 128 live
-// protocols. Held-out median APE: split-half 0.852 (fitted log-log) vs 0.936
-// (flat multiple) vs 0.954 (category medians); walk-forward 0.882 vs 0.989;
-// leave-one-out 0.856 vs 0.885. The shipped formula itself, tested the same
-// three ways against the flat multiple (median APE / median fold-error):
-// split-half 0.859 / x3.74 vs 0.936 / x5.40; walk-forward 0.888 / x3.03 vs
-// 0.882 / x5.29 (older 48 predict newer 48); leave-one-out 0.866 / x3.46 vs
-// 0.874 / x4.86 (128 refits). Conformal bands from split-half residuals of
-// the shipped formula: middle half x[0.324, 4.685], 10-90% x[0.048, 8.946].
-// Forward check 13 days out: growth Spearman +0.353 (n=294), 2 launches
-// caught. Each detail view decomposes its row's value (curve on TVL size,
-// then growth, then age window) in dollars, shows nearest priced peers
-// against the curve and a refit without each peer (held-out), walks the
-// hazard behind its odds and each verdict gross to net, and states the
-// plan schedule (Day 1, weekly, hours, hold) with the step count up top.
-// 198 rows; all 758 snapshot protocols accounted exactly once.
-// Verdicts: 18 FARM / 90 WATCH / 90 SKIP, net of per-chain gas at a stated
-// $/transaction, FARM additionally requiring minimum viable capital <= $1,000.
-// The board also pins up to four rows for a side-by-side compare (pins in
-// the address, so a comparison is a link) and exports CSV, rows' figures only.
+// Token Radar, radar-4 dashboard. Renders window.RADAR as a ranked board
+// of pre-token protocols. No network: every figure comes from data.js, and
+// the page recomputes each implied value from the model's constants.
 (function () {
   'use strict';
   var DATA = window.RADAR;
@@ -57,8 +32,7 @@
   function fmtEvH(n) { return '$' + (Math.abs(n) >= 100 ? Math.round(n) : n.toFixed(1)) + '/h'; }
   function fmtCapital(n) { return n === null || n === undefined ? 'never pays' : fmtUsd(n); }
 
-  // The value model, recomputed in the page from a row's own factors: the
-  // board's data and the page's code are the same arithmetic, visibly.
+  // Value model recomputed in-page: data and code are the same arithmetic.
   function curveOf(row, model) {
     return Math.exp(model.fit_intercept) * Math.pow(Math.max(row.tvl_usd, 1), model.fit_exponent);
   }
@@ -66,9 +40,7 @@
     return Math.max(1, Math.round(curveOf(row, model) * row.growth_multiplier * row.window_multiplier));
   }
 
-  // What moves a row's value, step by step in dollars: TVL size sets the
-  // fitted curve, seven-day growth scales it, tokenless age scales it
-  // again. Every figure is recomputed from the row and the model constants.
+  // What moves a row's value, in dollars: size, then growth, then age.
   function whatMoves(row, model) {
     var curve = curveOf(row, model);
     var afterGrowth = curve * row.growth_multiplier;
@@ -77,10 +49,7 @@
       '; tokenless age moves it ' + fmtMult(row.window_multiplier) + ' to ' + fmtUsd(row.implied_value_usd) + ' implied.';
   }
 
-  // Nearest priced peers by TVL (detail first section): three priced
-  // protocols nearest in TVL, caps vs the fitted curve (same constants)
-  // and vs a curve refit without each peer (held-out ratio from main.ts).
-  // Figures from DATA.live + constants; nothing re-estimated here.
+  // Nearest priced peers by TVL: caps vs curve and vs refit-without-peer.
   function nearestPeers(row) {
     var peers = DATA.live.slice().sort(function (a, b) {
       return Math.abs(Math.log(a.tvl_usd) - Math.log(row.tvl_usd)) - Math.abs(Math.log(b.tvl_usd) - Math.log(row.tvl_usd));
@@ -92,11 +61,7 @@
     return 'Nearest priced peers by TVL (of the ' + DATA.live.length + ' largest priced protocols shipped; curve at each peer’s TVL, same constants, not refit; held-out refit = cap over the shipped formula from a curve refit without that peer): ' + parts.join('; ') + '. This row: implied ' + fmtUsd(row.implied_value_usd) + ' at ' + fmtUsd(row.tvl_usd) + ' TVL.';
   }
 
-  // Net waterfall per plan, in the detail view's first section: gross
-  // EV/hour, less the stated gas bill spread over the plan's hours (one
-  // setup hour plus 15 minutes a week to the launch clock, at most a
-  // year), is the net EV/hour the verdict grades. Every figure comes
-  // from the row; nothing is re-estimated here.
+  // Net waterfall: gross EV/h less gas over plan hours is the graded net.
   function fmtEvH2(n) { return Math.abs(n) < 1 ? '$' + n.toFixed(2) + '/h' : fmtEvH(n); }
   function netWaterfall(row) {
     var weeks = Math.min(52, row.clock_months * 4.33);
@@ -106,9 +71,7 @@
       ' = net ' + fmtEvH(row.ev_per_hour_usd) + ' → ' + row.verdict + ', minimum capital ' + fmtCapital(row.min_capital_usd) + '.';
   }
 
-  // Farm schedule (spotlight cards): Day 1 setup, then weekly to the
-  // clock (max a year). Weeks/hours/tx mirror lib/model.ts (farmWeeks,
-  // farmHours, gasTotalUsd); hold mirrors holdDaysFor. Nothing refit.
+  // Farm schedule: Day 1 + weekly; weeks/hours/tx mirror lib/model.ts.
   function farmSchedule(row) {
     var weeks = Math.min(52, row.clock_months * 4.33);
     var txs = DATA.setup_txs + Math.ceil(weeks);
@@ -117,11 +80,7 @@
     return 'Day 1 + weekly · ' + txs + ' tx · ' + Math.round(hours) + ' h · hold ' + hold + 'd';
   }
 
-  // Launch odds from the peers' record, walked in the detail view's first
-  // section: the global 12-month hazard (tokened share by age, differenced)
-  // peaks near 2.5 years and falls after; the row's odds read that curve at
-  // its tokenless age, with category points where the record has them.
-  // Every figure comes from DATA.odds_global and the row; nothing refit here.
+  // Odds walked from the peers' hazard curve at the row's tokenless age.
   function oddsWhy(row) {
     var grid = DATA.odds_global;
     var age = row.age_days === null || row.age_days === undefined ? 365 : row.age_days;
@@ -142,8 +101,7 @@
     return 'Odds from the peers’ record: the global 12-month hazard peaks at ' + fmtOdds(peak[1]) + ' near ' + fmtAge(peak[0]) + ' and falls to ' + fmtOdds(last[1]) + ' at ' + fmtAge(last[0]) + '; at ' + ageText + ' it is ' + fmtOdds(global) + ' globally — this row’s ' + fmtOdds(row.odds_12m) + ' uses category points where the record has them (clock ' + fmtClock(row.clock_months) + ').';
   }
 
-  // Pins + side-by-side compare (up to four rows, better figure marked;
-  // pins in the hash, so a comparison is a link) and CSV export.
+  // Pins + side-by-side compare (pins in the hash) and CSV export.
   function pinnedRows() {
     return state.pins.map(function (s) { return DATA.rows.find(function (r) { return r.slug === s; }); }).filter(Boolean);
   }
@@ -373,8 +331,37 @@
     );
   }
 
-  // Cover checks, computed live from the board data on every render: the
-  // page answers its own checks on the cover, in the open, not in prose.
+  // Cover evidence: shipped vs flat vs category, three held-out tests.
+  function evidenceTable() {
+    var v = DATA.validation;
+    function cell(ape, fold) { return ape + (fold ? ' / x' + fold : ''); }
+    function row(label, sh, fl, ca, note) {
+      return el('tr', null,
+        el('th', { scope: 'row', text: label }),
+        el('td', { class: 'num', text: sh }),
+        el('td', { class: 'num', text: fl }),
+        el('td', { class: 'num', text: ca }),
+        el('td', { text: note }));
+    }
+    return el('section', { class: 'evidence', 'aria-label': 'Out-of-sample evidence' },
+      el('b', { text: 'Out-of-sample evidence — median APE / fold-error (lower is better):' }),
+      el('div', { class: 'table-wrap' }, el('table', { class: 'evidence-table' },
+        el('thead', null, el('tr', null,
+          el('th', { scope: 'col', text: 'Held-out test' }),
+          el('th', { scope: 'col', text: 'Shipped formula' }),
+          el('th', { scope: 'col', text: 'Flat multiple' }),
+          el('th', { scope: 'col', text: 'Category medians' }),
+          el('th', { scope: 'col', text: 'Reading' }))),
+        el('tbody', null,
+          row('Split-half', cell(v.shipped_split_half_ape, v.shipped_split_half_fold), cell(v.split_half_ape_global_median, v.flat_split_half_fold), String(v.split_half_ape_category), 'curve alone ' + v.split_half_ape_loglog),
+          row('Walk-forward', cell(v.shipped_walk_forward_ape, v.shipped_walk_forward_fold), cell(v.walk_forward_ape_global, v.flat_walk_forward_fold), String(v.walk_forward_ape_category), 'older 48 predict newer 48'),
+          row('Leave-one-out', cell(v.shipped_loo_ape, v.shipped_loo_fold), cell(v.flat_loo_ape, v.flat_loo_fold), String(v.loo_ape_category), v.live_fitted_n + ' refits')
+        ))),
+      el('span', { class: 'sub', text: 'Growth + window kept; category multiples + chain breadth dropped (tested worse). Forward check: Spearman +' + v.forward_growth_spearman + ' (n=' + v.forward_matched_n + '), 2 of 2 launches caught. Range check (walk-forward, n=' + v.wf_band_n + '): middle-half band held ' + Math.round(v.wf_band_likely_coverage * 100) + '% vs 50% stated; 10–90% band ' + Math.round(v.wf_band_wide_coverage * 100) + '% vs 80%.' })
+    );
+  }
+
+  // Cover checks, computed live from the board data on every render.
   function coverChecks() {
     var acc = DATA.accounting;
     var byRank = DATA.rows.slice().sort(function (a, b) { return a.rank - b.rank; });
@@ -683,6 +670,7 @@
     var shell = el('div', { class: 'shell' });
     shell.appendChild(band());
     if (state.tab === 'pre-token') shell.appendChild(integrityStrip());
+    if (state.tab === 'pre-token') shell.appendChild(evidenceTable());
     if (state.tab === 'pre-token') shell.appendChild(coverChecks());
     if (state.tab === 'pre-token') shell.appendChild(spotlight());
     shell.appendChild(controls());

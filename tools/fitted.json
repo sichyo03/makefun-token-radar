@@ -30,7 +30,10 @@
   "shipped_loo_median_ape": 0.866,
   "shipped_loo_median_fold": 3.46,
   "flat_loo_median_ape": 0.874,
-  "flat_loo_median_fold": 4.86
+  "flat_loo_median_fold": 4.86,
+  "wf_band_likely_coverage": 0.542,
+  "wf_band_wide_coverage": 0.771,
+  "wf_band_n": 48
  },
  "odds_global_smoothed": {
   "90": 0.126,
